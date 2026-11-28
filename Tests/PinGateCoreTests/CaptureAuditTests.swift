@@ -331,10 +331,19 @@ struct CaptureAuditTests {
     @Test("LeakAuditor ignores macOS app extensions, XPC services, and background launchers inside native app bundles")
     func leakAuditorIgnoresSystemManagedBundleSubcomponents() {
         let outlet = makeSampleOutlet(port: 17899)
-        let geminiTargets = PinGateTemplates.gemini.makeTargets(outletID: outlet.id)
+        let nativeTarget = ManagedTarget(
+            name: "NativeSample",
+            kind: .guiApp,
+            outletID: outlet.id,
+            enabled: true,
+            bundleID: "com.example.NativeSample",
+            appPath: "/Applications/NativeSample.app",
+            processMatchNames: ["NativeSample"],
+            chromiumProxyFlags: false
+        )
         let config = PinGateConfig(
             outlets: [outlet],
-            targets: geminiTargets,
+            targets: [nativeTarget],
             bypassRules: makeSampleBypassRules()
         )
         let auditor = LeakAuditor()
@@ -342,8 +351,8 @@ struct CaptureAuditTests {
         let processes: [InspectedProcess] = [
             InspectedProcess(
                 pid: 3001,
-                name: "Gemini",
-                executablePath: "/Applications/Gemini.app/Contents/MacOS/Gemini",
+                name: "NativeSample",
+                executablePath: "/Applications/NativeSample.app/Contents/MacOS/NativeSample",
                 environment: [
                     "HTTPS_PROXY": "http://127.0.0.1:17899",
                     "ALL_PROXY": "socks5h://127.0.0.1:17899",
@@ -355,29 +364,29 @@ struct CaptureAuditTests {
             ),
             InspectedProcess(
                 pid: 3002,
-                name: "GeminiAppLauncher",
-                executablePath: "/Applications/Gemini.app/Contents/Helpers/GeminiAppLauncher.app/Contents/MacOS/GeminiAppLauncher",
+                name: "NativeSampleLauncher",
+                executablePath: "/Applications/NativeSample.app/Contents/Helpers/NativeSampleLauncher.app/Contents/MacOS/NativeSampleLauncher",
                 environment: ["PATH": "/usr/bin:/bin"],
                 sockets: []
             ),
             InspectedProcess(
                 pid: 3003,
                 name: "FinderSyncExtension",
-                executablePath: "/Applications/Gemini.app/Contents/PlugIns/FinderSyncExtension.appex/Contents/MacOS/FinderSyncExtension",
+                executablePath: "/Applications/NativeSample.app/Contents/PlugIns/FinderSyncExtension.appex/Contents/MacOS/FinderSyncExtension",
                 environment: ["PATH": "/usr/bin:/bin"],
                 sockets: []
             ),
             InspectedProcess(
                 pid: 3004,
-                name: "GeminiWidgetExtension",
-                executablePath: "/Applications/Gemini.app/Contents/PlugIns/GeminiWidgetExtension.appex/Contents/MacOS/GeminiWidgetExtension",
+                name: "SampleWidgetExtension",
+                executablePath: "/Applications/NativeSample.app/Contents/PlugIns/SampleWidgetExtension.appex/Contents/MacOS/SampleWidgetExtension",
                 environment: ["PATH": "/usr/bin:/bin"],
                 sockets: []
             ),
             InspectedProcess(
                 pid: 3005,
                 name: "backup_manager",
-                executablePath: "/Applications/Gemini.app/Contents/XPCServices/backup_manager.xpc/Contents/MacOS/backup_manager",
+                executablePath: "/Applications/NativeSample.app/Contents/XPCServices/backup_manager.xpc/Contents/MacOS/backup_manager",
                 environment: ["PATH": "/usr/bin:/bin"],
                 sockets: []
             )

@@ -75,6 +75,27 @@ public enum PinGateTemplates {
         ]
     }
 
+    public static let gemini = TargetTemplate(
+        id: "gemini",
+        name: "Gemini",
+        description: "将 macOS 版 Gemini 应用固定走所选代理出口，解决 OAuth 授权与底层连接超时问题。",
+        iconSystemName: "sparkle"
+    ) { outletID in
+        [
+            ManagedTarget(
+                name: "Gemini",
+                kind: .guiApp,
+                outletID: outletID,
+                enabled: true,
+                bundleID: "com.google.GeminiMacOS",
+                appPath: "/Applications/Gemini.app",
+                processMatchNames: ["Gemini"],
+                chromiumProxyFlags: false,
+                extraEnv: [:]
+            )
+        ]
+    }
+
     public static let cursor = TargetTemplate(
         id: "cursor",
         name: "Cursor",
@@ -138,6 +159,7 @@ public enum PinGateTemplates {
 
     public static let all: [TargetTemplate] = [
         antigravitySuite,
+        gemini,
         cursor,
         claudeCode,
         custom

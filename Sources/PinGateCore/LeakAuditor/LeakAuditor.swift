@@ -400,6 +400,28 @@ public struct LeakAuditor: Sendable {
         return (.valid, httpsProxy ?? httpProxy ?? cliProxyArg, allProxy, noProxy)
     }
 
+    /// Returns `true` for macOS app extensions, XPC services, login items, and background
+    /// launcher helpers spawned directly by `launchd`/Finder/WidgetKit rather than by PinGate.
+    /// These processes do not inherit PinGate's `NSWorkspace.OpenConfiguration.environment` and
+    /// would otherwise trigger false-positive missing-proxy alerts and restart loops.
+    public static func isSystemManagedBundleSubcomponent(executablePath: String) -> Bool {
+        guard !executablePath.isEmpty else { return false }
+        let lowerPath = executablePath.lowercased()
+        let ignoredMarkers = [
+            "/contents/plugins/",
+            "/contents/xpcservices/",
+            "/contents/library/loginitems/",
+            "/contents/library/launchagents/",
+            "/contents/library/launchdaemons/",
+            "/contents/library/launchservices/",
+            "/contents/helpers/"
+        ]
+        if ignoredMarkers.contains(where: { lowerPath.contains($0) }) {
+            return true
+        }
+        return lowerPath.contains(".appex/") || lowerPath.contains(".xpc/")
+    }
+
     /// Matches a running process (name + executable path) to the most specific enabled target.
     public static func matchTarget(
         name: String,
@@ -408,6 +430,9 @@ public struct LeakAuditor: Sendable {
     ) -> ManagedTarget? {
         let lowerName = name.lowercased()
         if ignoredSelfProcessNames.contains(lowerName) {
+            return nil
+        }
+        if isSystemManagedBundleSubcomponent(executablePath: executablePath) {
             return nil
         }
 

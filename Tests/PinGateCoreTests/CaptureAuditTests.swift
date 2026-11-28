@@ -328,6 +328,69 @@ struct CaptureAuditTests {
         #expect(stoppedSnap.overallState == .stopped)
     }
 
+    @Test("LeakAuditor ignores macOS app extensions, XPC services, and background launchers inside native app bundles")
+    func leakAuditorIgnoresSystemManagedBundleSubcomponents() {
+        let outlet = makeSampleOutlet(port: 17899)
+        let geminiTargets = PinGateTemplates.gemini.makeTargets(outletID: outlet.id)
+        let config = PinGateConfig(
+            outlets: [outlet],
+            targets: geminiTargets,
+            bypassRules: makeSampleBypassRules()
+        )
+        let auditor = LeakAuditor()
+
+        let processes: [InspectedProcess] = [
+            InspectedProcess(
+                pid: 3001,
+                name: "Gemini",
+                executablePath: "/Applications/Gemini.app/Contents/MacOS/Gemini",
+                environment: [
+                    "HTTPS_PROXY": "http://127.0.0.1:17899",
+                    "ALL_PROXY": "socks5h://127.0.0.1:17899",
+                    "NO_PROXY": "localhost,127.0.0.1"
+                ],
+                sockets: [
+                    RawSocketInfo(localAddress: "127.0.0.1", localPort: 51001, remoteAddress: "127.0.0.1", remotePort: 17899, tcpState: "ESTABLISHED")
+                ]
+            ),
+            InspectedProcess(
+                pid: 3002,
+                name: "GeminiAppLauncher",
+                executablePath: "/Applications/Gemini.app/Contents/Helpers/GeminiAppLauncher.app/Contents/MacOS/GeminiAppLauncher",
+                environment: ["PATH": "/usr/bin:/bin"],
+                sockets: []
+            ),
+            InspectedProcess(
+                pid: 3003,
+                name: "FinderSyncExtension",
+                executablePath: "/Applications/Gemini.app/Contents/PlugIns/FinderSyncExtension.appex/Contents/MacOS/FinderSyncExtension",
+                environment: ["PATH": "/usr/bin:/bin"],
+                sockets: []
+            ),
+            InspectedProcess(
+                pid: 3004,
+                name: "GeminiWidgetExtension",
+                executablePath: "/Applications/Gemini.app/Contents/PlugIns/GeminiWidgetExtension.appex/Contents/MacOS/GeminiWidgetExtension",
+                environment: ["PATH": "/usr/bin:/bin"],
+                sockets: []
+            ),
+            InspectedProcess(
+                pid: 3005,
+                name: "backup_manager",
+                executablePath: "/Applications/Gemini.app/Contents/XPCServices/backup_manager.xpc/Contents/MacOS/backup_manager",
+                environment: ["PATH": "/usr/bin:/bin"],
+                sockets: []
+            )
+        ]
+
+        let snap = auditor.audit(config: config, processes: processes, outletRunning: true)
+        #expect(snap.overallState == .protected)
+        #expect(snap.processes.count == 1)
+        #expect(snap.processes.first?.pid == 3001)
+        #expect(snap.totalProxiedSockets == 1)
+        #expect(snap.totalLeakSockets == 0)
+    }
+
     // MARK: 5. ExitIPProber Multi-Provider Parsing
 
     @Test("ExitIPProber parses ipinfo, cloudflare trace, ipify, and ifconfig.co responses")

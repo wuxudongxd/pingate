@@ -116,7 +116,7 @@ final class CoreEngineTests: XCTestCase {
 
     func testBuiltInTemplates() {
         let outletID = UUID()
-        XCTAssertEqual(PinGateTemplates.all.count, 4)
+        XCTAssertEqual(PinGateTemplates.all.count, 5)
         for template in PinGateTemplates.all {
             let targets = template.makeTargets(outletID: outletID)
             XCTAssertFalse(targets.isEmpty)
@@ -124,6 +124,13 @@ final class CoreEngineTests: XCTestCase {
         }
         let agTargets = PinGateTemplates.antigravitySuite.makeTargets(outletID: outletID)
         XCTAssertEqual(agTargets.map(\.kind), [.guiApp, .t3Integration, .cliTool])
+
+        let geminiTargets = PinGateTemplates.gemini.makeTargets(outletID: outletID)
+        XCTAssertEqual(geminiTargets.count, 1)
+        XCTAssertEqual(geminiTargets.first?.kind, .guiApp)
+        XCTAssertEqual(geminiTargets.first?.bundleID, "com.google.GeminiMacOS")
+        XCTAssertEqual(geminiTargets.first?.appPath, "/Applications/Gemini.app")
+        XCTAssertEqual(geminiTargets.first?.chromiumProxyFlags, false)
     }
 
     // MARK: - ClashProfileParser

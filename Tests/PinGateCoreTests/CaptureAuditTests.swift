@@ -844,4 +844,36 @@ struct CaptureAuditTests {
         #expect(loaded.bypassDomains.contains("internal.example"))
         #expect(loaded.targets.count == 2)
     }
+
+    @Test("ManagedTarget extraArguments decodes backward-compatibly and appends to LaunchPlan")
+    func testManagedTargetExtraArgumentsAndLaunchPlan() throws {
+        let outlet = makeSampleOutlet(port: 17899)
+        let legacyJSON = """
+        {
+          "id": "\(UUID().uuidString)",
+          "name": "Antigravity",
+          "kind": "guiApp",
+          "outletID": "\(outlet.id.uuidString)",
+          "enabled": true,
+          "appPath": "/Applications/Antigravity.app",
+          "processMatchNames": ["Antigravity"],
+          "chromiumProxyFlags": true,
+          "extraEnv": {"NODE_USE_ENV_PROXY": "1"}
+        }
+        """
+        let decoded = try JSONDecoder().decode(ManagedTarget.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.extraArguments.isEmpty)
+
+        var targetWithCDP = decoded
+        targetWithCDP.extraArguments = ["--remote-debugging-port=0", "  ", "--remote-debugging-port=0"]
+        let plan = try AppLauncher.buildLaunchPlan(
+            target: targetWithCDP,
+            outlet: outlet,
+            bypassRules: makeSampleBypassRules(),
+            verifyExists: false
+        )
+        #expect(plan.arguments.contains("--proxy-server=http://127.0.0.1:17899"))
+        #expect(plan.arguments.contains("--disable-quic"))
+        #expect(plan.arguments.filter { $0 == "--remote-debugging-port=0" }.count == 1)
+    }
 }

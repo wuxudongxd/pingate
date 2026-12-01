@@ -136,6 +136,7 @@ public struct ManagedTarget: Identifiable, Codable, Sendable, Equatable, Hashabl
     public var processMatchNames: [String]
     public var chromiumProxyFlags: Bool
     public var extraEnv: [String: String]
+    public var extraArguments: [String]
     public var cliCommandName: String?
     public var cliTargetBinaryPath: String?
     public var t3SettingsPath: String?
@@ -152,6 +153,7 @@ public struct ManagedTarget: Identifiable, Codable, Sendable, Equatable, Hashabl
         processMatchNames: [String] = [],
         chromiumProxyFlags: Bool = false,
         extraEnv: [String: String] = [:],
+        extraArguments: [String] = [],
         cliCommandName: String? = nil,
         cliTargetBinaryPath: String? = nil,
         t3SettingsPath: String? = nil,
@@ -167,10 +169,48 @@ public struct ManagedTarget: Identifiable, Codable, Sendable, Equatable, Hashabl
         self.processMatchNames = processMatchNames
         self.chromiumProxyFlags = chromiumProxyFlags
         self.extraEnv = extraEnv
+        self.extraArguments = extraArguments
         self.cliCommandName = cliCommandName
         self.cliTargetBinaryPath = cliTargetBinaryPath
         self.t3SettingsPath = t3SettingsPath
         self.t3ProviderKey = t3ProviderKey
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case kind
+        case outletID
+        case enabled
+        case bundleID
+        case appPath
+        case processMatchNames
+        case chromiumProxyFlags
+        case extraEnv
+        case extraArguments
+        case cliCommandName
+        case cliTargetBinaryPath
+        case t3SettingsPath
+        case t3ProviderKey
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try container.decode(String.self, forKey: .name)
+        self.kind = try container.decode(TargetKind.self, forKey: .kind)
+        self.outletID = try container.decode(UUID.self, forKey: .outletID)
+        self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.bundleID = try container.decodeIfPresent(String.self, forKey: .bundleID)
+        self.appPath = try container.decodeIfPresent(String.self, forKey: .appPath)
+        self.processMatchNames = try container.decodeIfPresent([String].self, forKey: .processMatchNames) ?? []
+        self.chromiumProxyFlags = try container.decodeIfPresent(Bool.self, forKey: .chromiumProxyFlags) ?? false
+        self.extraEnv = try container.decodeIfPresent([String: String].self, forKey: .extraEnv) ?? [:]
+        self.extraArguments = try container.decodeIfPresent([String].self, forKey: .extraArguments) ?? []
+        self.cliCommandName = try container.decodeIfPresent(String.self, forKey: .cliCommandName)
+        self.cliTargetBinaryPath = try container.decodeIfPresent(String.self, forKey: .cliTargetBinaryPath)
+        self.t3SettingsPath = try container.decodeIfPresent(String.self, forKey: .t3SettingsPath)
+        self.t3ProviderKey = try container.decodeIfPresent(String.self, forKey: .t3ProviderKey)
     }
 }
 

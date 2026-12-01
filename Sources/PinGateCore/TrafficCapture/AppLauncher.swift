@@ -150,9 +150,15 @@ public struct AppLauncher: Sendable {
             bypassRules: bypassRules,
             extraEnv: target.extraEnv
         )
-        let args = target.chromiumProxyFlags
+        var args = target.chromiumProxyFlags
             ? buildChromiumArguments(outlet: outlet, bypassRules: bypassRules)
             : []
+        for rawArg in target.extraArguments {
+            let trimmed = rawArg.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !args.contains(trimmed) {
+                args.append(trimmed)
+            }
+        }
 
         return LaunchPlan(
             appURL: URL(fileURLWithPath: expandedPath),

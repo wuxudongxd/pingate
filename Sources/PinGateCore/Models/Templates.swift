@@ -48,7 +48,7 @@ public enum PinGateTemplates {
                 enabled: true,
                 bundleID: "com.google.antigravity",
                 appPath: "/Applications/Antigravity.app",
-                processMatchNames: ["Antigravity", "language_server", "antigravity"],
+                processMatchNames: ["Antigravity", "antigravity"],
                 chromiumProxyFlags: true,
                 extraEnv: ["NODE_USE_ENV_PROXY": "1"]
             ),

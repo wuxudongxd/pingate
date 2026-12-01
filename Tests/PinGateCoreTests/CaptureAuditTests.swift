@@ -400,6 +400,80 @@ struct CaptureAuditTests {
         #expect(snap.totalLeakSockets == 0)
     }
 
+    @Test("LeakAuditor.matchTarget does not cross-match processes inside another .app bundle")
+    func crossAppBundleIsolation() {
+        let outlet = makeSampleOutlet(port: 17899)
+        let legacyAntigravityTarget = ManagedTarget(
+            name: "Antigravity",
+            kind: .guiApp,
+            outletID: outlet.id,
+            enabled: true,
+            bundleID: "com.google.antigravity",
+            appPath: "/Applications/Antigravity.app",
+            processMatchNames: ["Antigravity", "language_server", "antigravity"]
+        )
+
+        let devinLSPPath = "/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/bin/language_server_macos_arm"
+        #expect(
+            LeakAuditor.matchTarget(
+                name: "language_server_macos_arm",
+                executablePath: devinLSPPath,
+                in: [legacyAntigravityTarget]
+            ) == nil
+        )
+
+        let antigravityLSPPath = "/Applications/Antigravity.app/Contents/Resources/bin/language_server"
+        #expect(
+            LeakAuditor.matchTarget(
+                name: "language_server",
+                executablePath: antigravityLSPPath,
+                in: [legacyAntigravityTarget]
+            )?.id == legacyAntigravityTarget.id
+        )
+
+        let standaloneHelperPath = "/Users/demo/.gemini/antigravity/bin/antigravity"
+        #expect(
+            LeakAuditor.matchTarget(
+                name: "antigravity",
+                executablePath: standaloneHelperPath,
+                in: [legacyAntigravityTarget]
+            )?.id == legacyAntigravityTarget.id
+        )
+
+        let devinProc = InspectedProcess(
+            pid: 35788,
+            name: "language_server_macos_arm",
+            executablePath: devinLSPPath,
+            environment: ["PATH": "/usr/bin"],
+            sockets: [
+                RawSocketInfo(localAddress: "192.168.1.20", localPort: 56155, remoteAddress: "198.51.100.81", remotePort: 443, tcpState: "ESTABLISHED")
+            ]
+        )
+        let antigravityProc = InspectedProcess(
+            pid: 35794,
+            name: "language_server",
+            executablePath: antigravityLSPPath,
+            environment: ["HTTPS_PROXY": "http://127.0.0.1:17899"],
+            sockets: [
+                RawSocketInfo(localAddress: "127.0.0.1", localPort: 55841, remoteAddress: "127.0.0.1", remotePort: 17899, tcpState: "ESTABLISHED")
+            ]
+        )
+        let config = PinGateConfig(
+            outlets: [outlet],
+            targets: [legacyAntigravityTarget],
+            bypassRules: makeSampleBypassRules()
+        )
+        let snap = LeakAuditor().audit(config: config, processes: [devinProc, antigravityProc], outletRunning: true)
+        #expect(snap.overallState == .protected)
+        #expect(snap.processes.map(\.pid) == [35794])
+        #expect(snap.totalLeakSockets == 0)
+
+        let inspector = MockProcessInspector(processes: [devinProc, antigravityProc], listeningPorts: [17899])
+        let running = AppLauncher(inspector: inspector).inspectRunningState(target: legacyAntigravityTarget, outlet: outlet)
+        #expect(running.proxiedPIDs == [35794])
+        #expect(running.unproxiedPIDs.isEmpty)
+    }
+
     // MARK: 5. ExitIPProber Multi-Provider Parsing
 
     @Test("ExitIPProber parses ipinfo, cloudflare trace, ipify, and ifconfig.co responses")

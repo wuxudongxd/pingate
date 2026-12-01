@@ -409,7 +409,7 @@ config = {
             "enabled": True,
             "bundleID": "com.google.antigravity",
             "appPath": "/Applications/Antigravity.app",
-            "processMatchNames": ["Antigravity", "language_server", "antigravity"],
+            "processMatchNames": ["Antigravity", "antigravity"],
             "chromiumProxyFlags": True,
             "extraEnv": {"NODE_USE_ENV_PROXY": "1"},
         },

@@ -438,11 +438,8 @@ public struct LeakAuditor: Sendable {
 
         // Pass 1: Prefer exact app bundle path prefix matches (most specific).
         for target in targets where target.enabled {
-            if let rawAppPath = target.appPath?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !rawAppPath.isEmpty,
-               rawAppPath != "/Applications/" {
-                let expanded = NSString(string: rawAppPath).expandingTildeInPath
-                let normalizedPrefix = expanded.hasSuffix("/") ? expanded : expanded + "/"
+            if let expanded = normalizedAppPath(for: target.appPath) {
+                let normalizedPrefix = expanded + "/"
                 if executablePath == expanded || executablePath.hasPrefix(normalizedPrefix) {
                     return target
                 }
@@ -450,11 +447,15 @@ public struct LeakAuditor: Sendable {
         }
 
         // Pass 2: Match against processMatchNames on process basename only (not full path).
+        let processBundlePath = enclosingAppBundlePath(for: executablePath)
         let basename = executablePath.isEmpty
             ? lowerName
             : URL(fileURLWithPath: executablePath).lastPathComponent.lowercased()
 
         for target in targets where target.enabled {
+            if normalizedAppPath(for: target.appPath) != nil, processBundlePath != nil {
+                continue
+            }
             for pattern in target.processMatchNames {
                 let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 guard !trimmed.isEmpty else { continue }
@@ -464,6 +465,32 @@ public struct LeakAuditor: Sendable {
             }
         }
 
+        return nil
+    }
+
+    private static func normalizedAppPath(for rawAppPath: String?) -> String? {
+        guard let trimmed = rawAppPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed != "/Applications/" else {
+            return nil
+        }
+        var expanded = NSString(string: trimmed).expandingTildeInPath
+        while expanded.count > 1 && expanded.hasSuffix("/") {
+            expanded.removeLast()
+        }
+        return expanded
+    }
+
+    private static func enclosingAppBundlePath(for executablePath: String) -> String? {
+        guard !executablePath.isEmpty else { return nil }
+        let components = URL(fileURLWithPath: executablePath).pathComponents
+        var prefix: [String] = []
+        for component in components {
+            prefix.append(component)
+            if component.lowercased().hasSuffix(".app") {
+                return NSString.path(withComponents: prefix)
+            }
+        }
         return nil
     }
 

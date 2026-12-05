@@ -99,10 +99,18 @@ public actor MihomoProcessManager {
         try configStore.ensureDirectories()
         let chain = try await parser.resolveProxies(for: outlet)
         let configURL = configStore.renderedMihomoConfigURL(for: outlet)
-        try renderer.writeConfig(outlet: outlet, chain: chain, bypassRules: bypassRules, to: configURL)
+        let renderedYAML = try renderer.renderYAML(outlet: outlet, chain: chain, bypassRules: bypassRules)
+        guard let newData = renderedYAML.data(using: .utf8) else {
+            throw MihomoConfigRendererError.serializationFailed("无法将 YAML 编码为 UTF-8 文本。")
+        }
+        let existingData = try? Data(contentsOf: configURL)
+        let contentChanged = existingData != newData
+        if contentChanged {
+            try ConfigStore.atomicWrite(data: newData, to: configURL, posixPermissions: 0o600)
+        }
 
         var reloaded = false
-        if hotReloadIfRunning {
+        if hotReloadIfRunning && contentChanged {
             let client = apiClient(for: outlet)
             let reachable = await client.isReachable(timeout: 1.5)
             if reachable {

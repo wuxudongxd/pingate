@@ -78,7 +78,7 @@ public final class ProfileWatcher: @unchecked Sendable {
         }
         fileDescriptor = fd
 
-        let eventMask: DispatchSource.FileSystemEvent = [.write, .extend, .rename, .delete, .attrib]
+        let eventMask: DispatchSource.FileSystemEvent = [.write, .extend, .rename, .delete]
         let newSource = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
             eventMask: eventMask,

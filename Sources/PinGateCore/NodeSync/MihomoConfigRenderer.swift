@@ -134,6 +134,25 @@ public struct MihomoConfigRenderer: Sendable {
             dnsConfig["nameserver-policy"] = nameserverPolicy
         }
 
+        let outletGroup: [String: Any]
+        if groupMembers.count > 1 {
+            outletGroup = [
+                "name": Self.outletGroupName,
+                "type": "fallback",
+                "url": "https://www.gstatic.com/generate_204",
+                "interval": 15,
+                "timeout": 3000,
+                "lazy": false,
+                "proxies": groupMembers
+            ]
+        } else {
+            outletGroup = [
+                "name": Self.outletGroupName,
+                "type": "select",
+                "proxies": groupMembers
+            ]
+        }
+
         let root: [String: Any] = [
             "mixed-port": outlet.listenPort,
             "bind-address": outlet.listenHost,
@@ -143,17 +162,13 @@ public struct MihomoConfigRenderer: Sendable {
             "ipv6": false,
             "unified-delay": true,
             "tcp-concurrent": true,
+            "keep-alive-interval": 15,
+            "keep-alive-idle": 60,
             "external-controller": outlet.controllerAddress,
             "secret": outlet.controllerSecret,
             "dns": dnsConfig,
             "proxies": proxyDicts,
-            "proxy-groups": [
-                [
-                    "name": Self.outletGroupName,
-                    "type": "select",
-                    "proxies": groupMembers
-                ]
-            ],
+            "proxy-groups": [outletGroup],
             "rules": rules
         ]
 

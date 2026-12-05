@@ -368,10 +368,93 @@ final class CoreEngineTests: XCTestCase {
             XCTAssertLessThan(idx, matchIndex, "Rule \(rule) must appear before MATCH,OUTLET")
         }
 
-        // Verify proxy-groups
+        // Verify proxy-groups (single node remains select) & keep-alive defaults
+        XCTAssertEqual(parsed["keep-alive-interval"] as? Int, 15)
+        XCTAssertEqual(parsed["keep-alive-idle"] as? Int, 60)
         let groups = try XCTUnwrap(parsed["proxy-groups"] as? [[String: Any]])
         XCTAssertEqual(groups.first?["name"] as? String, "OUTLET")
+        XCTAssertEqual(groups.first?["type"] as? String, "select")
         XCTAssertEqual(groups.first?["proxies"] as? [String], ["US-Pinned"])
+    }
+
+    func testMihomoConfigRendererUsesFallbackWhenMultipleMembersExist() throws {
+        let yaml = """
+        proxies:
+          - name: "Node-Primary"
+            type: vless
+            server: p.example.com
+            port: 443
+            uuid: 00000000-0000-0000-0000-000000000010
+          - name: "Node-Backup"
+            type: vless
+            server: b.example.com
+            port: 443
+            uuid: 00000000-0000-0000-0000-000000000011
+        """
+        let parser = ClashProfileParser()
+        let chain = try parser.extractChain(
+            fromYAML: yaml,
+            primaryNodeName: "Node-Primary",
+            fallbackNodeNames: ["Node-Backup"]
+        )
+        let outlet = OutletConfig(
+            name: "Fallback-Outlet",
+            listenHost: "127.0.0.1",
+            listenPort: 19898,
+            controllerPort: 19891,
+            controllerSecret: "sec",
+            source: .manualYAML(yaml: yaml),
+            primaryNodeName: "Node-Primary",
+            fallbackNodeNames: ["Node-Backup"]
+        )
+        let rendered = try MihomoConfigRenderer().renderYAML(
+            outlet: outlet,
+            chain: chain,
+            bypassRules: BypassRules()
+        )
+        let parsed = try XCTUnwrap(try Yams.load(yaml: rendered) as? [String: Any])
+        let groups = try XCTUnwrap(parsed["proxy-groups"] as? [[String: Any]])
+        let outletGroup = try XCTUnwrap(groups.first)
+        XCTAssertEqual(outletGroup["type"] as? String, "fallback")
+        XCTAssertEqual(outletGroup["url"] as? String, "https://www.gstatic.com/generate_204")
+        XCTAssertEqual(outletGroup["interval"] as? Int, 15)
+        XCTAssertEqual(outletGroup["timeout"] as? Int, 3000)
+        XCTAssertEqual(outletGroup["lazy"] as? Bool, false)
+        XCTAssertEqual(outletGroup["proxies"] as? [String], ["Node-Primary", "Node-Backup"])
+    }
+
+    func testSyncAndRenderSkipsRewriteAndReloadWhenConfigUnchanged() async throws {
+        let store = ConfigStore(baseDirectory: tempDir.appendingPathComponent("pin-store", isDirectory: true))
+        let binManager = MihomoBinaryManager(binDirectory: tempDir.appendingPathComponent("pin-bin", isDirectory: true))
+        let manager = MihomoProcessManager(configStore: store, binaryManager: binManager)
+        let yaml = """
+        proxies:
+          - name: "Node-Primary"
+            type: vless
+            server: p.example.com
+            port: 443
+            uuid: 00000000-0000-0000-0000-000000000010
+        """
+        let outlet = OutletConfig(
+            name: "Dedup-Outlet",
+            listenHost: "127.0.0.1",
+            listenPort: 19897,
+            controllerPort: 19892,
+            controllerSecret: "sec",
+            source: .manualYAML(yaml: yaml),
+            primaryNodeName: "Node-Primary"
+        )
+        let first = try await manager.syncAndRender(outlet: outlet, bypassRules: BypassRules(), hotReloadIfRunning: false)
+        XCTAssertFalse(first.reloadedLive)
+        let attrsBefore = try FileManager.default.attributesOfItem(atPath: first.renderedConfigPath)
+        let modBefore = try XCTUnwrap(attrsBefore[.modificationDate] as? Date)
+
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        let second = try await manager.syncAndRender(outlet: outlet, bypassRules: BypassRules(), hotReloadIfRunning: false)
+        XCTAssertFalse(second.reloadedLive)
+        let attrsAfter = try FileManager.default.attributesOfItem(atPath: second.renderedConfigPath)
+        let modAfter = try XCTUnwrap(attrsAfter[.modificationDate] as? Date)
+        XCTAssertEqual(modBefore, modAfter, "Identical rendered YAML must not rewrite file on disk")
     }
 
     // MARK: - ProfileWatcher

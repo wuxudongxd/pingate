@@ -45,6 +45,45 @@ public enum OutletSource: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+public struct LocalAcceleratorConfig: Codable, Sendable, Equatable, Hashable {
+    public var enabled: Bool
+    public var listenHost: String
+    public var listenPort: Int
+    public var caBundlePath: String?
+    public var nodeExtraCAPath: String?
+
+    public init(
+        enabled: Bool = false,
+        listenHost: String = "127.0.0.1",
+        listenPort: Int = 10828,
+        caBundlePath: String? = nil,
+        nodeExtraCAPath: String? = nil
+    ) {
+        self.enabled = enabled
+        self.listenHost = listenHost
+        self.listenPort = listenPort
+        self.caBundlePath = caBundlePath
+        self.nodeExtraCAPath = nodeExtraCAPath
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case listenHost
+        case listenPort
+        case caBundlePath
+        case nodeExtraCAPath
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.listenHost = try container.decodeIfPresent(String.self, forKey: .listenHost) ?? "127.0.0.1"
+        self.listenPort = try container.decodeIfPresent(Int.self, forKey: .listenPort) ?? 10828
+        self.caBundlePath = try container.decodeIfPresent(String.self, forKey: .caBundlePath)
+        self.nodeExtraCAPath = try container.decodeIfPresent(String.self, forKey: .nodeExtraCAPath)
+    }
+}
+
 public struct OutletConfig: Identifiable, Codable, Sendable, Equatable, Hashable {
     public var id: UUID
     public var name: String
@@ -58,6 +97,7 @@ public struct OutletConfig: Identifiable, Codable, Sendable, Equatable, Hashable
     public var expectedCountryCode: String?
     public var expectedIPHint: String?
     public var enabled: Bool
+    public var localAccelerator: LocalAcceleratorConfig?
 
     public init(
         id: UUID = UUID(),
@@ -71,7 +111,8 @@ public struct OutletConfig: Identifiable, Codable, Sendable, Equatable, Hashable
         fallbackNodeNames: [String] = [],
         expectedCountryCode: String? = "US",
         expectedIPHint: String? = nil,
-        enabled: Bool = true
+        enabled: Bool = true,
+        localAccelerator: LocalAcceleratorConfig? = nil
     ) {
         self.id = id
         self.name = name
@@ -85,6 +126,40 @@ public struct OutletConfig: Identifiable, Codable, Sendable, Equatable, Hashable
         self.expectedCountryCode = expectedCountryCode
         self.expectedIPHint = expectedIPHint
         self.enabled = enabled
+        self.localAccelerator = localAccelerator
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case listenHost
+        case listenPort
+        case controllerPort
+        case controllerSecret
+        case source
+        case primaryNodeName
+        case fallbackNodeNames
+        case expectedCountryCode
+        case expectedIPHint
+        case enabled
+        case localAccelerator
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.listenHost = try container.decode(String.self, forKey: .listenHost)
+        self.listenPort = try container.decode(Int.self, forKey: .listenPort)
+        self.controllerPort = try container.decode(Int.self, forKey: .controllerPort)
+        self.controllerSecret = try container.decode(String.self, forKey: .controllerSecret)
+        self.source = try container.decode(OutletSource.self, forKey: .source)
+        self.primaryNodeName = try container.decode(String.self, forKey: .primaryNodeName)
+        self.fallbackNodeNames = try container.decodeIfPresent([String].self, forKey: .fallbackNodeNames) ?? []
+        self.expectedCountryCode = try container.decodeIfPresent(String.self, forKey: .expectedCountryCode)
+        self.expectedIPHint = try container.decodeIfPresent(String.self, forKey: .expectedIPHint)
+        self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.localAccelerator = try container.decodeIfPresent(LocalAcceleratorConfig.self, forKey: .localAccelerator)
     }
 
     public var proxyURLString: String {
@@ -93,6 +168,55 @@ public struct OutletConfig: Identifiable, Codable, Sendable, Equatable, Hashable
 
     public var socksProxyURLString: String {
         "socks5://\(listenHost):\(listenPort)"
+    }
+
+    /// Returns `true` when an optional local front-end accelerator (e.g. TokZip) is enabled with a valid host/port.
+    public var hasActiveAccelerator: Bool {
+        guard let acc = localAccelerator, acc.enabled else { return false }
+        let host = acc.listenHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !host.isEmpty && (1...Int(UInt16.max)).contains(acc.listenPort)
+    }
+
+    /// Effective local proxy host handed to managed targets (accelerator when enabled, otherwise Mihomo outlet).
+    public var clientProxyHost: String {
+        if hasActiveAccelerator, let acc = localAccelerator {
+            return acc.listenHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return listenHost
+    }
+
+    /// Effective local proxy port handed to managed targets (accelerator when enabled, otherwise Mihomo outlet).
+    public var clientProxyPort: Int {
+        if hasActiveAccelerator, let acc = localAccelerator {
+            return acc.listenPort
+        }
+        return listenPort
+    }
+
+    public var clientProxyURLString: String {
+        "http://\(clientProxyHost):\(clientProxyPort)"
+    }
+
+    public var clientSocksProxyURLString: String {
+        "socks5h://\(clientProxyHost):\(clientProxyPort)"
+    }
+
+    public var resolvedAcceleratorCABundlePath: String? {
+        guard hasActiveAccelerator,
+              let raw = localAccelerator?.caBundlePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return NSString(string: raw).expandingTildeInPath
+    }
+
+    public var resolvedAcceleratorNodeExtraCAPath: String? {
+        guard hasActiveAccelerator,
+              let raw = localAccelerator?.nodeExtraCAPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return NSString(string: raw).expandingTildeInPath
     }
 
     public var controllerAddress: String {

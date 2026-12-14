@@ -79,8 +79,8 @@ public struct ExtensionRuleSnapshot: Codable, Sendable, Equatable {
                 OutletRule(
                     id: $0.id,
                     name: $0.name,
-                    listenHost: $0.listenHost,
-                    listenPort: $0.listenPort
+                    listenHost: $0.clientProxyHost,
+                    listenPort: $0.clientProxyPort
                 )
             }
 

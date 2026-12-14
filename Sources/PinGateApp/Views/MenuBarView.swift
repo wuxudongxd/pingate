@@ -124,7 +124,7 @@ struct MenuBarView: View {
                 return "保护中 · \(probe.ip)"
             }
             if let outlet = appState.config.primaryOutlet() {
-                return "保护中 · :\(String(outlet.listenPort))"
+                return "保护中 · :\(String(outlet.clientProxyPort))"
             }
             return "保护中"
         }

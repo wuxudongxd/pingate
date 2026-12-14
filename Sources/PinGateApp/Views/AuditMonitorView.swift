@@ -107,7 +107,7 @@ struct AuditMonitorView: View {
         let proxied = snapshot?.totalProxiedSockets ?? 0
         let bypass = snapshot?.totalBypassSockets ?? 0
         let procCount = snapshot?.processes.count ?? 0
-        let portStr = appState.config.primaryOutlet().map { String($0.listenPort) } ?? "17899"
+        let portStr = appState.config.primaryOutlet().map { String($0.clientProxyPort) } ?? "17899"
 
         return HStack(spacing: 12) {
             kpiCard(

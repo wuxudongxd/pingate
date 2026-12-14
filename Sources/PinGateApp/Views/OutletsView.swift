@@ -168,7 +168,10 @@ struct OutletsView: View {
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.primary)
                         } else {
-                            Text("监听端口：\(outlet.listenHost):\(String(outlet.listenPort))")
+                            let portDesc = outlet.hasActiveAccelerator
+                                ? "监听端口：\(outlet.listenHost):\(String(outlet.listenPort)) · 本地加速：\(outlet.clientProxyHost):\(String(outlet.clientProxyPort))"
+                                : "监听端口：\(outlet.listenHost):\(String(outlet.listenPort))"
+                            Text(portDesc)
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                         }

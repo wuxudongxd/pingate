@@ -125,6 +125,8 @@ struct StatusOutletReport: Codable {
     let name: String
     let listenAddress: String
     let listening: Bool
+    let acceleratorAddress: String?
+    let acceleratorListening: Bool?
     let controllerReachable: Bool
     let mihomoVersion: String?
     let activeNode: String?
@@ -157,8 +159,21 @@ func runStatus(store: ConfigStore, args: [String], jsonOutput: Bool) async -> In
                 port: outlet.listenPort,
                 timeout: 0.5
             )
+            let accelAddress: String?
+            let accelListening: Bool?
+            if outlet.hasActiveAccelerator {
+                accelAddress = "\(outlet.clientProxyHost):\(outlet.clientProxyPort)"
+                accelListening = inspector.isLocalPortListening(
+                    host: outlet.clientProxyHost,
+                    port: outlet.clientProxyPort,
+                    timeout: 0.5
+                )
+            } else {
+                accelAddress = nil
+                accelListening = nil
+            }
             if outlet.id == config.primaryOutlet()?.id {
-                primaryRunning = listening
+                primaryRunning = listening && (accelListening ?? true)
             }
 
             let apiClient = MihomoAPIClient(outlet: outlet)
@@ -185,6 +200,8 @@ func runStatus(store: ConfigStore, args: [String], jsonOutput: Bool) async -> In
                     name: outlet.name,
                     listenAddress: "\(outlet.listenHost):\(outlet.listenPort)",
                     listening: listening,
+                    acceleratorAddress: accelAddress,
+                    acceleratorListening: accelListening,
                     controllerReachable: controllerReachable,
                     mihomoVersion: versionStr,
                     activeNode: activeNode,
@@ -215,6 +232,9 @@ func runStatus(store: ConfigStore, args: [String], jsonOutput: Bool) async -> In
         for report in outletReports {
             let stateLabel = report.listening ? "LISTENING" : "STOPPED"
             print("  - \(report.name) [\(report.listenAddress)] : \(stateLabel)")
+            if let accelAddr = report.acceleratorAddress, let accelUp = report.acceleratorListening {
+                print("    Accelerator: [\(accelAddr)] : \(accelUp ? "LISTENING" : "STOPPED")")
+            }
             if report.controllerReachable {
                 let ver = report.mihomoVersion ?? "unknown"
                 let node = report.activeNode ?? "n/a"
@@ -232,7 +252,7 @@ func runStatus(store: ConfigStore, args: [String], jsonOutput: Bool) async -> In
         print("")
         print("Targets:")
         for target in config.targets {
-            let outletPort = (config.outlet(id: target.outletID) ?? config.primaryOutlet())?.listenPort ?? 0
+            let outletPort = (config.outlet(id: target.outletID) ?? config.primaryOutlet())?.clientProxyPort ?? 0
             switch target.kind {
             case .guiApp:
                 let matchingProcs = auditSnapshot.processes.filter { $0.targetID == target.id }
@@ -490,7 +510,7 @@ func runShim(store: ConfigStore, args: [String], jsonOutput: Bool) -> Int32 {
                 bypassRules: config.bypassRules,
                 overwriteUnmanaged: force
             )
-            print("Installed CLI shim for '\(target.name)' at \(url.path) -> \(outlet.proxyURLString)")
+            print("Installed CLI shim for '\(target.name)' at \(url.path) -> \(outlet.clientProxyURLString)")
             return 0
 
         case "remove":

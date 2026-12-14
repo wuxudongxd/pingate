@@ -83,13 +83,14 @@ public struct AppLauncher: Sendable {
     }
 
     /// Builds the complete set of proxy environment variables (upper/lower case pairs + `NODE_USE_ENV_PROXY=1`).
+    /// When `outlet.localAccelerator` is enabled, routes traffic via the accelerator endpoint and injects optional process-level CA paths.
     public static func buildProxyEnvironment(
         outlet: OutletConfig,
         bypassRules: BypassRules,
         extraEnv: [String: String] = [:]
     ) -> [String: String] {
-        let httpProxy = outlet.proxyURLString
-        let socksProxy = "socks5h://\(outlet.listenHost):\(outlet.listenPort)"
+        let httpProxy = outlet.clientProxyURLString
+        let socksProxy = outlet.clientSocksProxyURLString
         let noProxy = bypassRules.noProxyCSV()
 
         var env: [String: String] = [
@@ -104,6 +105,13 @@ public struct AppLauncher: Sendable {
             "NODE_USE_ENV_PROXY": "1"
         ]
 
+        if let caBundle = outlet.resolvedAcceleratorCABundlePath {
+            env["SSL_CERT_FILE"] = caBundle
+        }
+        if let nodeCA = outlet.resolvedAcceleratorNodeExtraCAPath {
+            env["NODE_EXTRA_CA_CERTS"] = nodeCA
+        }
+
         for (key, value) in extraEnv where !key.trimmingCharacters(in: .whitespaces).isEmpty {
             env[key] = value
         }
@@ -117,7 +125,7 @@ public struct AppLauncher: Sendable {
     ) -> [String] {
         let bypassList = bypassRules.chromiumBypassList()
         var args: [String] = [
-            "--proxy-server=\(outlet.proxyURLString)",
+            "--proxy-server=\(outlet.clientProxyURLString)",
             "--disable-quic"
         ]
         if !bypassList.isEmpty {
@@ -187,8 +195,8 @@ public struct AppLauncher: Sendable {
         for proc in matched {
             let eval = LeakAuditor.evaluateProxyEnvironment(
                 proc.environment,
-                expectedPort: outlet.listenPort,
-                expectedHost: outlet.listenHost,
+                expectedPort: outlet.clientProxyPort,
+                expectedHost: outlet.clientProxyHost,
                 arguments: proc.arguments
             )
             switch eval.status {
@@ -223,19 +231,37 @@ public struct AppLauncher: Sendable {
             verifyExists: true
         )
 
-        // 1. Fail-Closed guard: never launch if local outlet port is down.
+        // 1. Fail-Closed guard: never launch if local outlet (or active accelerator) port is down.
+        let effectiveHost = outlet.clientProxyHost
+        let effectivePort = outlet.clientProxyPort
         if policy.failClosedOnPortDown {
-            let listening = inspector.isLocalPortListening(
+            let outletListening = inspector.isLocalPortListening(
                 host: outlet.listenHost,
                 port: outlet.listenPort,
                 timeout: 0.5
             )
-            if !listening {
+            if !outletListening {
                 return .blockedPortClosed(
                     host: outlet.listenHost,
                     port: outlet.listenPort,
                     targetName: target.name
                 )
+            }
+            if outlet.hasActiveAccelerator,
+               (effectiveHost != outlet.listenHost || effectivePort != outlet.listenPort)
+            {
+                let accelListening = inspector.isLocalPortListening(
+                    host: effectiveHost,
+                    port: effectivePort,
+                    timeout: 0.5
+                )
+                if !accelListening {
+                    return .blockedPortClosed(
+                        host: effectiveHost,
+                        port: effectivePort,
+                        targetName: target.name
+                    )
+                }
             }
         }
 
@@ -249,7 +275,7 @@ public struct AppLauncher: Sendable {
                     return .runningWithoutProxy(
                         pids: running.unproxiedPIDs,
                         targetName: target.name,
-                        expectedPort: outlet.listenPort
+                        expectedPort: effectivePort
                     )
                 }
                 let terminated = try await terminateExisting(target: target, pids: allRunningPIDs)
@@ -258,7 +284,7 @@ public struct AppLauncher: Sendable {
                     terminatedPIDs: terminated,
                     newPID: newPID,
                     targetName: target.name,
-                    outletPort: outlet.listenPort
+                    outletPort: effectivePort
                 )
             } else if !forceRestart {
                 await activateApplications(bundleID: target.bundleID, pids: running.proxiedPIDs)
@@ -270,14 +296,14 @@ public struct AppLauncher: Sendable {
                     terminatedPIDs: terminated,
                     newPID: newPID,
                     targetName: target.name,
-                    outletPort: outlet.listenPort
+                    outletPort: effectivePort
                 )
             }
         }
 
         // 3. Fresh launch with injected proxy environment and Chromium flags.
         let pid = try await openApplication(plan: plan)
-        return .launched(pid: pid, targetName: target.name, outletPort: outlet.listenPort)
+        return .launched(pid: pid, targetName: target.name, outletPort: effectivePort)
     }
 
     @MainActor

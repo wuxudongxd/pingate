@@ -192,12 +192,18 @@ public struct T3CodeSyncAdapter: Sendable {
         extraEnv: [String: String]
     ) -> [String: String] {
         var values: [String: String] = [
-            "HTTP_PROXY": outlet.proxyURLString,
-            "HTTPS_PROXY": outlet.proxyURLString,
-            "ALL_PROXY": "socks5h://\(outlet.listenHost):\(outlet.listenPort)",
+            "HTTP_PROXY": outlet.clientProxyURLString,
+            "HTTPS_PROXY": outlet.clientProxyURLString,
+            "ALL_PROXY": outlet.clientSocksProxyURLString,
             "NO_PROXY": bypassRules.noProxyCSV(),
             "NODE_USE_ENV_PROXY": "1"
         ]
+        if let caBundle = outlet.resolvedAcceleratorCABundlePath {
+            values["SSL_CERT_FILE"] = caBundle
+        }
+        if let nodeCA = outlet.resolvedAcceleratorNodeExtraCAPath {
+            values["NODE_EXTRA_CA_CERTS"] = nodeCA
+        }
         for (key, value) in extraEnv where !key.trimmingCharacters(in: .whitespaces).isEmpty {
             values[key] = value
         }

@@ -104,14 +104,15 @@ public struct CLIShimManager: Sendable {
             Self.managedMarker,
             "# PinGate-Target: \(target.name)",
             "# PinGate-Command: \(commandName)",
-            "\(Self.portMarkerPrefix)\(outlet.listenPort)",
+            "\(Self.portMarkerPrefix)\(outlet.clientProxyPort)",
             "set -euo pipefail",
             ""
         ]
 
         let preferredOrder = [
             "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy",
-            "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"
+            "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+            "NODE_USE_ENV_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"
         ]
         var emitted = Set<String>()
         for key in preferredOrder {

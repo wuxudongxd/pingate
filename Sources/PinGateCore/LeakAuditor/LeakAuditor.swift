@@ -145,7 +145,8 @@ public struct LeakAuditor: Sendable {
         "pingate",
         "pingateapp",
         "pingate-cli",
-        "mihomo"
+        "mihomo",
+        "tokzip-client"
     ]
 
     public let inspector: any ProcessInspecting
@@ -172,11 +173,23 @@ public struct LeakAuditor: Sendable {
         if let override = outletRunningOverride {
             outletRunning = override
         } else if let primary = config.primaryOutlet() {
-            outletRunning = inspector.isLocalPortListening(
+            let mihomoListening = inspector.isLocalPortListening(
                 host: primary.listenHost,
                 port: primary.listenPort,
                 timeout: 0.4
             )
+            if primary.hasActiveAccelerator,
+               (primary.clientProxyHost != primary.listenHost || primary.clientProxyPort != primary.listenPort)
+            {
+                let accelListening = inspector.isLocalPortListening(
+                    host: primary.clientProxyHost,
+                    port: primary.clientProxyPort,
+                    timeout: 0.4
+                )
+                outletRunning = mihomoListening && accelListening
+            } else {
+                outletRunning = mihomoListening
+            }
         } else {
             outletRunning = false
         }
@@ -211,8 +224,15 @@ public struct LeakAuditor: Sendable {
             seenPIDs.insert(process.pid)
 
             let outlet = config.outlet(id: target.outletID) ?? config.primaryOutlet()
-            let expectedHost = outlet?.listenHost ?? "127.0.0.1"
-            let expectedPort = outlet?.listenPort ?? PinGateConfig.defaultOutletPort
+            let expectedHost = outlet?.clientProxyHost ?? "127.0.0.1"
+            let expectedPort = outlet?.clientProxyPort ?? PinGateConfig.defaultOutletPort
+            let additionalEndpoints: [(host: String, port: Int)] = {
+                guard let outlet, outlet.hasActiveAccelerator,
+                      (outlet.listenHost != expectedHost || outlet.listenPort != expectedPort) else {
+                    return []
+                }
+                return [(host: outlet.listenHost, port: outlet.listenPort)]
+            }()
 
             let envEval = Self.evaluateProxyEnvironment(
                 process.environment,
@@ -231,7 +251,8 @@ public struct LeakAuditor: Sendable {
                     outletHost: expectedHost,
                     outletPort: expectedPort,
                     bypassCIDRs: bypassCIDRs,
-                    suspiciousDirectIPs: suspiciousIPs
+                    suspiciousDirectIPs: suspiciousIPs,
+                    additionalProxiedEndpoints: additionalEndpoints
                 )
                 records.append(
                     SocketRecord(
@@ -322,13 +343,15 @@ public struct LeakAuditor: Sendable {
         )
     }
 
-    /// Classifies a single active TCP socket against the outlet proxy endpoint, loopback, suspicious IPs, and bypass CIDRs.
+    /// Classifies a single active TCP socket against the outlet proxy endpoint, optional secondary proxied endpoints,
+    /// loopback, suspicious IPs, and bypass CIDRs.
     public static func classifySocket(
         _ socket: RawSocketInfo,
         outletHost: String,
         outletPort: Int,
         bypassCIDRs: [CIDRNetwork],
-        suspiciousDirectIPs: Set<String> = []
+        suspiciousDirectIPs: Set<String> = [],
+        additionalProxiedEndpoints: [(host: String, port: Int)] = []
     ) -> (SocketClassification, String?) {
         let normalizedRemote = CIDRNetwork.normalizeIPString(socket.remoteAddress)
         let normalizedOutletHost = CIDRNetwork.normalizeIPString(outletHost)
@@ -338,6 +361,15 @@ public struct LeakAuditor: Sendable {
 
         if isOutletHost && Int(socket.remotePort) == outletPort {
             return (.proxied, "已通过本地代理 \(normalizedRemote):\(outletPort)")
+        }
+
+        for endpoint in additionalProxiedEndpoints {
+            let normalizedExtraHost = CIDRNetwork.normalizeIPString(endpoint.host)
+            let isExtraHost = normalizedRemote == normalizedExtraHost ||
+                (CIDRNetwork.isLoopback(normalizedExtraHost) && CIDRNetwork.isLoopback(normalizedRemote))
+            if isExtraHost && Int(socket.remotePort) == endpoint.port {
+                return (.proxied, "已通过本地代理 \(normalizedRemote):\(endpoint.port)")
+            }
         }
 
         if CIDRNetwork.isLoopback(normalizedRemote) {

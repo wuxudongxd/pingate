@@ -876,4 +876,140 @@ struct CaptureAuditTests {
         #expect(plan.arguments.contains("--disable-quic"))
         #expect(plan.arguments.filter { $0 == "--remote-debugging-port=0" }.count == 1)
     }
+
+    @Test("OutletConfig localAccelerator decodes backward-compatibly, injects client proxy + CA env, enforces Fail-Closed, and passes LeakAuditor")
+    func localAcceleratorEndToEnd() async throws {
+        // 1. Legacy OutletConfig JSON without `localAccelerator` decodes cleanly with nil accelerator.
+        let legacyOutletJSON = """
+        {
+          "id": "\(UUID().uuidString)",
+          "name": "Legacy Outlet",
+          "listenHost": "127.0.0.1",
+          "listenPort": 17899,
+          "controllerPort": 17890,
+          "controllerSecret": "sec",
+          "source": { "manualYAML": { "yaml": "name: N\\ntype: http\\nserver: 127.0.0.1\\nport: 8080" } },
+          "primaryNodeName": "N",
+          "fallbackNodeNames": [],
+          "enabled": true
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(OutletConfig.self, from: Data(legacyOutletJSON.utf8))
+        #expect(decodedLegacy.localAccelerator == nil)
+        #expect(!decodedLegacy.hasActiveAccelerator)
+        #expect(decodedLegacy.clientProxyPort == 17899)
+        #expect(decodedLegacy.clientProxyURLString == "http://127.0.0.1:17899")
+
+        // 2. Enabled localAccelerator routes AppLauncher, CLIShimManager, and T3CodeSyncAdapter to :10828 + CA env vars.
+        var accelOutlet = makeSampleOutlet(port: 17899)
+        accelOutlet.localAccelerator = LocalAcceleratorConfig(
+            enabled: true,
+            listenHost: "127.0.0.1",
+            listenPort: 10828,
+            caBundlePath: "/tmp/tokzip-combined-ca.pem",
+            nodeExtraCAPath: "/tmp/tokzip-ca.cer"
+        )
+        #expect(accelOutlet.hasActiveAccelerator)
+        #expect(accelOutlet.proxyURLString == "http://127.0.0.1:17899") // Mihomo outlet unchanged
+        #expect(accelOutlet.clientProxyPort == 10828)
+        #expect(accelOutlet.clientProxyURLString == "http://127.0.0.1:10828")
+        #expect(accelOutlet.clientSocksProxyURLString == "socks5h://127.0.0.1:10828")
+
+        let bypass = makeSampleBypassRules()
+        let tempDir = try makeTempDir(prefix: "pingate-accel")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fakeAppURL = tempDir.appendingPathComponent("AccelApp.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeAppURL, withIntermediateDirectories: true)
+
+        let guiTarget = ManagedTarget(
+            name: "AccelApp",
+            kind: .guiApp,
+            outletID: accelOutlet.id,
+            bundleID: "com.example.accel",
+            appPath: fakeAppURL.path,
+            processMatchNames: ["AccelApp"],
+            chromiumProxyFlags: true
+        )
+        let plan = try AppLauncher.buildLaunchPlan(target: guiTarget, outlet: accelOutlet, bypassRules: bypass, verifyExists: true)
+        #expect(plan.environment["HTTPS_PROXY"] == "http://127.0.0.1:10828")
+        #expect(plan.environment["ALL_PROXY"] == "socks5h://127.0.0.1:10828")
+        #expect(plan.environment["SSL_CERT_FILE"] == "/tmp/tokzip-combined-ca.pem")
+        #expect(plan.environment["NODE_EXTRA_CA_CERTS"] == "/tmp/tokzip-ca.cer")
+        #expect(plan.arguments.contains("--proxy-server=http://127.0.0.1:10828"))
+
+        // Fail-Closed must block if Mihomo (:17899) is up but accelerator (:10828) is down!
+        let accelDownInspector = MockProcessInspector(processes: [], listeningPorts: [17899])
+        let blockedAccel = try await AppLauncher(inspector: accelDownInspector).launch(
+            target: guiTarget,
+            outlet: accelOutlet,
+            bypassRules: bypass,
+            policy: AuditPolicy(failClosedOnPortDown: true),
+            forceRestart: false
+        )
+        #expect(blockedAccel == .blockedPortClosed(host: "127.0.0.1", port: 10828, targetName: "AccelApp"))
+
+        // Fail-Closed must also block if accelerator (:10828) is up but Mihomo (:17899) is down!
+        let mihomoDownInspector = MockProcessInspector(processes: [], listeningPorts: [10828])
+        let blockedMihomo = try await AppLauncher(inspector: mihomoDownInspector).launch(
+            target: guiTarget,
+            outlet: accelOutlet,
+            bypassRules: bypass,
+            policy: AuditPolicy(failClosedOnPortDown: true),
+            forceRestart: false
+        )
+        #expect(blockedMihomo == .blockedPortClosed(host: "127.0.0.1", port: 17899, targetName: "AccelApp"))
+
+        // CLIShimManager writes :10828 + SSL_CERT_FILE + NODE_EXTRA_CA_CERTS and reports port 10828
+        let cliTarget = ManagedTarget(
+            name: "agy",
+            kind: .cliTool,
+            outletID: accelOutlet.id,
+            cliCommandName: "agy",
+            cliTargetBinaryPath: "/opt/homebrew/bin/agy"
+        )
+        let shimMgr = CLIShimManager(shimDirectory: tempDir.appendingPathComponent("bin", isDirectory: true))
+        let shimURL = try shimMgr.installShim(target: cliTarget, outlet: accelOutlet, bypassRules: bypass)
+        let shimScript = try String(contentsOf: shimURL, encoding: .utf8)
+        #expect(shimScript.contains("export HTTPS_PROXY='http://127.0.0.1:10828'"))
+        #expect(shimScript.contains("export ALL_PROXY='socks5h://127.0.0.1:10828'"))
+        #expect(shimScript.contains("export SSL_CERT_FILE='/tmp/tokzip-combined-ca.pem'"))
+        #expect(shimScript.contains("export NODE_EXTRA_CA_CERTS='/tmp/tokzip-ca.cer'"))
+        #expect(shimMgr.status(for: cliTarget).configuredPort == 10828)
+
+        // LeakAuditor ignores tokzip-client itself, validates :10828 env, and marks both :10828 and :17899 sockets proxied
+        let config = PinGateConfig(outlets: [accelOutlet], targets: [guiTarget, cliTarget], bypassRules: bypass)
+        let tokzipSelfProc = InspectedProcess(
+            pid: 4000,
+            name: "tokzip-client",
+            executablePath: "/Users/demo/.local/share/tokzip-agy/tokzip-client",
+            environment: ["PATH": "/usr/bin"],
+            sockets: []
+        )
+        let accelProc = InspectedProcess(
+            pid: 4001,
+            name: "AccelApp",
+            executablePath: fakeAppURL.appendingPathComponent("Contents/MacOS/AccelApp").path,
+            environment: [
+                "HTTPS_PROXY": "http://127.0.0.1:10828",
+                "ALL_PROXY": "socks5h://127.0.0.1:10828"
+            ],
+            sockets: [
+                RawSocketInfo(localAddress: "127.0.0.1", localPort: 51001, remoteAddress: "127.0.0.1", remotePort: 10828, tcpState: "ESTABLISHED"),
+                RawSocketInfo(localAddress: "127.0.0.1", localPort: 51002, remoteAddress: "127.0.0.1", remotePort: 17899, tcpState: "ESTABLISHED")
+            ]
+        )
+        let liveInspector = MockProcessInspector(processes: [tokzipSelfProc, accelProc], listeningPorts: [17899, 10828])
+        let snap = LeakAuditor(inspector: liveInspector).audit(config: config)
+        #expect(snap.overallState == .protected)
+        #expect(snap.outletRunning == true)
+        #expect(snap.processes.count == 1)
+        #expect(snap.totalProxiedSockets == 2)
+        #expect(snap.totalLeakSockets == 0)
+
+        // Live LeakAuditor marks outletRunning == false when accelerator port is down
+        let downSnap = LeakAuditor(inspector: MockProcessInspector(processes: [], listeningPorts: [17899])).audit(config: config)
+        #expect(downSnap.outletRunning == false)
+        #expect(downSnap.overallState == .stopped)
+    }
 }

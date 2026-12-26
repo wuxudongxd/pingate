@@ -665,7 +665,7 @@ final class CoreEngineTests: XCTestCase {
         XCTAssertTrue(decoded.bypassRules.blockTelemetry)
         XCTAssertTrue(decoded.blockTelemetry)
 
-        // 2. Render with blockTelemetry == true -> all 14 REJECT rules appear AFTER DIRECT and BEFORE MATCH,OUTLET
+        // 2. Render with blockTelemetry == true -> all 13 REJECT rules appear AFTER DIRECT and BEFORE MATCH,OUTLET
         let node = RawProxyNode(
             name: "N",
             fields: ["name": .string("N"), "type": .string("http"), "server": .string("127.0.0.1"), "port": .int(8080)]
@@ -685,7 +685,7 @@ final class CoreEngineTests: XCTestCase {
 
         let lastDirectIndex = try XCTUnwrap(rulesOn.lastIndex(where: { $0.contains(",DIRECT") }))
         let matchIndex = try XCTUnwrap(rulesOn.firstIndex(of: "MATCH,OUTLET"))
-        XCTAssertEqual(MihomoConfigRenderer.builtInTelemetryRules.count, 14)
+        XCTAssertEqual(MihomoConfigRenderer.builtInTelemetryRules.count, 13)
 
         for rejectRule in MihomoConfigRenderer.builtInTelemetryRules {
             let idx = try XCTUnwrap(rulesOn.firstIndex(of: rejectRule), "Missing telemetry rule: \(rejectRule)")
@@ -693,14 +693,15 @@ final class CoreEngineTests: XCTestCase {
             XCTAssertLessThan(idx, matchIndex, "Telemetry REJECT rule must appear before MATCH,OUTLET")
         }
 
-        // 3. Verify NONE of the 6 allowed model/login/asset domains match any telemetry suffix or wildcard rule
+        // 3. Verify NONE of the 7 allowed model/login/asset/Clearcut domains match any telemetry suffix or wildcard rule
         let allowedDomains = [
             "daily-cloudcode-pa.googleapis.com",
             "aicode.googleapis.com",
             "www.googleapis.com",
             "oauth2.googleapis.com",
             "gstatic.com",
-            "lh3.googleusercontent.com"
+            "lh3.googleusercontent.com",
+            "play.googleapis.com"
         ]
         for domain in allowedDomains {
             for suffix in MihomoConfigRenderer.builtInTelemetryDomainSuffixes {
@@ -717,7 +718,7 @@ final class CoreEngineTests: XCTestCase {
             }
         }
 
-        // 4. Verify blockTelemetry == false omits all 14 REJECT rules
+        // 4. Verify blockTelemetry == false omits all 13 REJECT rules
         var disabledRules = decoded.bypassRules
         disabledRules.blockTelemetry = false
         let yamlOff = try renderer.renderYAML(outlet: decoded.outlets[0], chain: chain, bypassRules: disabledRules)

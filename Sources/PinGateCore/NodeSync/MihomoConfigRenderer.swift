@@ -29,10 +29,11 @@ public struct MihomoConfigRenderer: Sendable {
     public static let outletGroupName = "OUTLET"
 
     /// Built-in generic telemetry & auto-updater reporting domain suffixes blocked when `blockTelemetry` is enabled.
-    /// Carefully excludes authentication, model API, and static asset domains (`daily-cloudcode-pa.googleapis.com`,
-    /// `aicode.googleapis.com`, `www.googleapis.com`, `oauth2.googleapis.com`, `gstatic.com`, `lh3.googleusercontent.com`).
+    /// Carefully excludes authentication, model API, static asset, and Clearcut shutdown domains
+    /// (`daily-cloudcode-pa.googleapis.com`, `aicode.googleapis.com`, `www.googleapis.com`, `oauth2.googleapis.com`,
+    /// `gstatic.com`, `lh3.googleusercontent.com`, `play.googleapis.com`) so CLI wrappers such as Kettu do not
+    /// misclassify telemetry EOFs as transient network failures.
     public static let builtInTelemetryDomainSuffixes: [String] = [
-        "play.googleapis.com",
         "google-analytics.com",
         "analytics.google.com",
         "ssl-google-analytics.l.google.com",
